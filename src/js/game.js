@@ -13,6 +13,7 @@ const OPPOSITE = { left: 'right', right: 'left', up: 'down', down: 'up' };
 const PACMAN_SPEED = 0.125; // 1/8 celda/frame -> alinea cada 8 frames
 const GHOST_SPEED = 0.1;    // 1/10 celda/frame
 const CHASER_SPEED = 0.15;
+const GHOST_INSIDE_SPEED = 0.05;
 
 function releaseDelay() {
   return 3000 + Math.random() * 9000;
@@ -45,9 +46,10 @@ function createGame() {
       x: g.x,
       y: g.y,
       dir: 'up',
-      speed: g.kind === 'chaser' ? CHASER_SPEED : GHOST_SPEED,
+      speed: GHOST_INSIDE_SPEED,
       kind: g.kind,
-      releaseMs: g.kind === 'chaser' ? releaseDelay() : 0,
+      mode: 'inside',
+      releaseMs: releaseDelay(),
     } ) ),
   };
 }
@@ -164,6 +166,34 @@ function moveGhost( game, g ) {
   wrapTunnel( g, width );
 }
 
+function moveInsideGhost( game, g ) {
+  if ( aligned( g.x ) && aligned( g.y ) ) {
+    g.x = Math.round( g.x );
+    g.y = Math.round( g.y );
+    const choices = Object.keys( DIRS ).filter( ( dir ) => {
+      const x = g.x + DIRS[ dir ].x;
+      const y = g.y + DIRS[ dir ].y;
+      const interior = x >= 11 && x <= 16 && y >= 13 && y <= 15;
+      const doorway = ( x === 13 || x === 14 ) && y === 12;
+      const exit = ( x === 13 || x === 14 ) && y === 11 && g.y === 12;
+      return ( interior || g.releaseMs === 0 && ( doorway || exit ) ) &&
+        !isWall( game.grid, x, y, 'ghost' );
+    } );
+    if ( !choices.length ) return;
+    g.dir = choices[ Math.floor( Math.random() * choices.length ) ];
+  }
+
+  const direction = DIRS[ g.dir ];
+  g.x += direction.x * g.speed;
+  g.y += direction.y * g.speed;
+  if ( aligned( g.x ) && aligned( g.y ) && Math.round( g.y ) === 11 ) {
+    g.x = Math.round( g.x );
+    g.y = 11;
+    g.mode = 'outside';
+    g.speed = g.kind === 'chaser' ? CHASER_SPEED : GHOST_SPEED;
+  }
+}
+
 function shortestDirection( game, g ) {
   const grid = game.grid;
   const width = grid[ 0 ].length;
@@ -194,6 +224,19 @@ function shortestDirection( game, g ) {
     directions.find( ( dir ) => canMove( grid, g.x, g.y, dir, 'ghost' ) );
 }
 
+function enterGhostHouse( g ) {
+  if ( !aligned( g.x ) || !aligned( g.y ) ||
+    Math.round( g.x ) < 11 || Math.round( g.x ) > 16 ||
+    Math.round( g.y ) < 13 || Math.round( g.y ) > 15 ) return false;
+
+  g.x = Math.round( g.x );
+  g.y = Math.round( g.y );
+  g.mode = 'inside';
+  g.speed = GHOST_INSIDE_SPEED;
+  g.releaseMs = releaseDelay();
+  return true;
+}
+
 function moveChaser( game, g ) {
   const width = game.grid[ 0 ].length;
   let remaining = g.speed;
@@ -219,6 +262,7 @@ function moveChaser( game, g ) {
       else g.y = Math.round( g.y );
     }
     wrapTunnel( g, width );
+    if ( enterGhostHouse( g ) ) return;
     remaining -= movement;
   }
 }
@@ -233,7 +277,9 @@ function resetPositions( game ) {
     g.x = GHOST_STARTS[ i ].x;
     g.y = GHOST_STARTS[ i ].y;
     g.dir = 'up';
-    if ( g.kind === 'chaser' ) g.releaseMs = releaseDelay();
+    g.speed = GHOST_INSIDE_SPEED;
+    g.mode = 'inside';
+    g.releaseMs = releaseDelay();
   } );
 }
 
@@ -244,12 +290,14 @@ function collides( a, b ) {
 function update( game, deltaMs = 0 ) {
   movePacman( game );
   game.ghosts.forEach( ( g ) => {
-    if ( g.kind !== 'chaser' ) {
-      moveGhost( game, g );
-    } else if ( g.releaseMs > 0 ) {
+    if ( g.mode === 'inside' ) {
       g.releaseMs = Math.max( 0, g.releaseMs - deltaMs );
-    } else {
+      moveInsideGhost( game, g );
+    } else if ( g.kind === 'chaser' ) {
       moveChaser( game, g );
+    } else {
+      moveGhost( game, g );
+      enterGhostHouse( g );
     }
   } );
 
