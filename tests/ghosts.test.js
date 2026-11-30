@@ -6,12 +6,12 @@ const vm = require( 'node:vm' );
 
 const context = vm.createContext( {} );
 context.window = context;
-for ( const file of [ 'maze.js', 'game.js' ] ) {
+for ( const file of [ 'maze.js', 'game.js', 'render.js' ] ) {
   const source = fs.readFileSync( path.join( __dirname, '..', 'src', 'js', file ), 'utf8' );
   vm.runInContext( source, context );
 }
 
-test( 'six ghosts spawn on distinct traversable cells with distinct new shapes', () => {
+test( 'six ghosts spawn on distinct traversable cells', () => {
   const game = context.createGame();
   const positions = game.ghosts.map( ( ghost ) => `${ ghost.x },${ ghost.y }` );
   const chasers = game.ghosts.filter( ( ghost ) => ghost.kind === 'chaser' );
@@ -19,11 +19,51 @@ test( 'six ghosts spawn on distinct traversable cells with distinct new shapes',
   assert.equal( game.ghosts.length, 6 );
   assert.equal( new Set( positions ).size, 6 );
   assert.equal( chasers.length, 4 );
-  assert.equal( new Set( chasers.map( ( ghost ) => ghost.shape ) ).size, 4 );
+  assert.ok( game.ghosts.every( ( ghost ) => ghost.shape === undefined ) );
   assert.ok( game.ghosts.every( ( ghost ) => game.grid[ ghost.y ][ ghost.x ] === 0 ) );
   assert.ok( chasers.every( ( ghost ) => ghost.speed === 0.15 &&
     ghost.releaseMs >= 3000 && ghost.releaseMs <= 12000 ) );
   assert.ok( game.ghosts.slice( 0, 2 ).every( ( ghost ) => ghost.speed === 0.1 ) );
+} );
+
+test( 'all ghosts share a silhouette and only chasers have a neon blue glow', () => {
+  const fills = [];
+  let pathCommands = [];
+  const ctx = {
+    shadowBlur: 0,
+    shadowColor: '#000000',
+    fillRect() {},
+    fillText() {},
+    stroke() {},
+    beginPath() { pathCommands = []; },
+    moveTo() { pathCommands.push( 'moveTo' ); },
+    lineTo() { pathCommands.push( 'lineTo' ); },
+    arc() { pathCommands.push( 'arc' ); },
+    closePath() { pathCommands.push( 'closePath' ); },
+    save() { this.savedShadow = { blur: this.shadowBlur, color: this.shadowColor }; },
+    restore() {
+      this.shadowBlur = this.savedShadow.blur;
+      this.shadowColor = this.savedShadow.color;
+    },
+    fill() {
+      fills.push( {
+        color: this.fillStyle,
+        blur: this.shadowBlur,
+        shadowColor: this.shadowColor,
+        path: pathCommands.slice(),
+      } );
+    },
+  };
+
+  context.draw( ctx, context.createGame(), 0 );
+  const bodyColors = [ '#ff0000', '#00ffff', '#00aaff' ];
+  const bodies = fills.filter( ( fill ) => bodyColors.includes( fill.color ) );
+  assert.deepEqual( bodies.map( ( fill ) => fill.color ),
+    [ '#ff0000', '#00ffff', '#00aaff', '#00aaff', '#00aaff', '#00aaff' ] );
+  assert.ok( bodies.every( ( fill ) => fill.path.join( ',' ) === bodies[ 0 ].path.join( ',' ) ) );
+  assert.deepEqual( bodies.map( ( fill ) => fill.blur ), [ 0, 0, 8, 8, 8, 8 ] );
+  assert.ok( bodies.slice( 2 ).every( ( fill ) => fill.shadowColor === '#00aaff' ) );
+  assert.ok( fills.filter( ( fill ) => fill.color === '#fff' ).every( ( fill ) => fill.blur === 0 ) );
 } );
 
 test( 'chasers wait independently before moving and re-roll on a lost life', () => {
