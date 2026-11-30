@@ -47,7 +47,6 @@ function createGame() {
       dir: 'up',
       speed: g.kind === 'chaser' ? CHASER_SPEED : GHOST_SPEED,
       kind: g.kind,
-      shape: g.shape,
       releaseMs: g.kind === 'chaser' ? releaseDelay() : 0,
     } ) ),
   };
