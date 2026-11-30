@@ -12,6 +12,11 @@ const OPPOSITE = { left: 'right', right: 'left', up: 'down', down: 'up' };
 
 const PACMAN_SPEED = 0.125; // 1/8 celda/frame -> alinea cada 8 frames
 const GHOST_SPEED = 0.1;    // 1/10 celda/frame
+const CHASER_SPEED = 0.15;
+
+function releaseDelay() {
+  return 3000 + Math.random() * 9000;
+}
 
 // Crea una partida nueva. Copia MAZE (pristino) a game.grid para poder comer
 // dots sin destruir el original, y reiniciar.
@@ -40,8 +45,10 @@ function createGame() {
       x: g.x,
       y: g.y,
       dir: 'up',
-      speed: GHOST_SPEED,
+      speed: g.kind === 'chaser' ? CHASER_SPEED : GHOST_SPEED,
       kind: g.kind,
+      shape: g.shape,
+      releaseMs: g.kind === 'chaser' ? releaseDelay() : 0,
     } ) ),
   };
 }
@@ -158,6 +165,65 @@ function moveGhost( game, g ) {
   wrapTunnel( g, width );
 }
 
+function shortestDirection( game, g ) {
+  const grid = game.grid;
+  const width = grid[ 0 ].length;
+  const targetX = ( Math.round( game.pacman.x ) + width ) % width;
+  const targetY = Math.round( game.pacman.y );
+  const directions = [ g.dir, ...Object.keys( DIRS ).filter( ( dir ) => dir !== g.dir ) ];
+  const queue = [ { x: g.x, y: g.y, first: null } ];
+  const visited = new Set( [ g.y * width + g.x ] );
+
+  for ( let index = 0; index < queue.length; index++ ) {
+    const current = queue[ index ];
+    if ( current.x === targetX && current.y === targetY && current.first ) {
+      return current.first;
+    }
+    for ( const dir of directions ) {
+      if ( !canMove( grid, current.x, current.y, dir, 'ghost' ) ) continue;
+      const step = DIRS[ dir ];
+      const x = ( current.x + step.x + width ) % width;
+      const y = current.y + step.y;
+      const key = y * width + x;
+      if ( visited.has( key ) ) continue;
+      visited.add( key );
+      queue.push( { x, y, first: current.first || dir } );
+    }
+  }
+
+  return canMove( grid, g.x, g.y, g.dir, 'ghost' ) ? g.dir :
+    directions.find( ( dir ) => canMove( grid, g.x, g.y, dir, 'ghost' ) );
+}
+
+function moveChaser( game, g ) {
+  const width = game.grid[ 0 ].length;
+  let remaining = g.speed;
+
+  while ( remaining > 1e-9 ) {
+    if ( aligned( g.x ) && aligned( g.y ) ) {
+      g.x = Math.round( g.x );
+      g.y = Math.round( g.y );
+      g.dir = shortestDirection( game, g );
+      if ( !g.dir || !canMove( game.grid, g.x, g.y, g.dir, 'ghost' ) ) return;
+    }
+
+    const direction = DIRS[ g.dir ];
+    const coordinate = direction.x ? g.x : g.y;
+    const step = direction.x || direction.y;
+    const distance = aligned( coordinate ) ? 1 :
+      step > 0 ? Math.ceil( coordinate ) - coordinate : coordinate - Math.floor( coordinate );
+    const movement = Math.min( remaining, distance );
+    g.x += direction.x * movement;
+    g.y += direction.y * movement;
+    if ( movement >= distance - 1e-9 ) {
+      if ( direction.x ) g.x = Math.round( g.x );
+      else g.y = Math.round( g.y );
+    }
+    wrapTunnel( g, width );
+    remaining -= movement;
+  }
+}
+
 function resetPositions( game ) {
   const p = game.pacman;
   p.x = PACMAN_START.x;
@@ -168,6 +234,7 @@ function resetPositions( game ) {
     g.x = GHOST_STARTS[ i ].x;
     g.y = GHOST_STARTS[ i ].y;
     g.dir = 'up';
+    if ( g.kind === 'chaser' ) g.releaseMs = releaseDelay();
   } );
 }
 
@@ -175,9 +242,17 @@ function collides( a, b ) {
   return Math.abs( a.x - b.x ) < 0.5 && Math.abs( a.y - b.y ) < 0.5;
 }
 
-function update( game ) {
+function update( game, deltaMs = 0 ) {
   movePacman( game );
-  game.ghosts.forEach( ( g ) => moveGhost( game, g ) );
+  game.ghosts.forEach( ( g ) => {
+    if ( g.kind !== 'chaser' ) {
+      moveGhost( game, g );
+    } else if ( g.releaseMs > 0 ) {
+      g.releaseMs = Math.max( 0, g.releaseMs - deltaMs );
+    } else {
+      moveChaser( game, g );
+    }
+  } );
 
   for ( const g of game.ghosts ) {
     if ( collides( game.pacman, g ) ) {
